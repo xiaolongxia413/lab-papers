@@ -42,7 +42,7 @@
 <body>
 <header>
   <h1>研究室論文資料庫</h1>
-  <p>最後更新：2026-12-07 17:28</p>
+  <p>最後更新：2026-12-07 17:41</p>
 </header>
 <form id="lock">
   <h2>請輸入研究室密碼</h2>
@@ -65,7 +65,7 @@
 <script>
 // 論文資料以研究室密碼加密，解密在瀏覽器內完成，密碼不會送出。
 // 內容來自成員提交的摘要，一律以 textContent 輸出，不使用 innerHTML，避免夾帶的程式碼被執行。
-const ENC = "7Ps1XRbXKK/Y9dW/QreuvUfTL2ALZBZFMs8yVxi9r1zn7UY+ILSOfWe4OXw6gz9wwaMOTDv/T+BdrPRxaen7vMSagHPPoNXv6Ds5cUNvf0k=";
+const ENC = "zqdS54lWln9cbhTAz6NwT1Iru2r7S+2oPTEEv7qhoXTDNkPxfuU7ZG/Pksr9RRp+ZQd5RiAjLLO2zn0yq1Hu2ZVJ8Bsvr2D/gl4/Gz1ehAQ=";
 let PAPERS = [];
 const $ = id => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
