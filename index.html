@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>研究室論文資料庫</title>
+<style>
+  :root { --fg:#1d2433; --muted:#667085; --line:#e4e7ec; --bg:#fafbfc; --accent:#1f6feb; --warn:#b54708; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif; color:var(--fg); background:var(--bg); line-height:1.6; }
+  header { padding:28px 24px 16px; border-bottom:1px solid var(--line); background:#fff; }
+  header h1 { margin:0; font-size:22px; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:14px; }
+  #lock { max-width:360px; margin:12vh auto; padding:28px; background:#fff; border:1px solid var(--line); border-radius:10px; display:grid; gap:12px; }
+  #lock h2 { margin:0; font-size:18px; }
+  #lock button { font:inherit; padding:9px; border:0; border-radius:6px; background:var(--accent); color:#fff; cursor:pointer; }
+  #lock button:disabled { opacity:.6; cursor:wait; }
+  #lockmsg { color:var(--warn); font-size:14px; min-height:1.4em; }
+  main { display:grid; grid-template-columns:minmax(280px,380px) 1fr; min-height:calc(100vh - 90px); }
+  main[hidden] { display:none; }
+  aside { border-right:1px solid var(--line); background:#fff; display:flex; flex-direction:column; }
+  .filters { padding:16px; border-bottom:1px solid var(--line); display:grid; gap:8px; }
+  input, select { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:6px; width:100%; }
+  .count { color:var(--muted); font-size:13px; }
+  ul { list-style:none; margin:0; padding:0; overflow:auto; }
+  li button { all:unset; display:block; width:100%; padding:12px 16px; border-bottom:1px solid var(--line); cursor:pointer; }
+  li button:hover, li button[aria-current="true"] { background:#f0f5ff; }
+  .t { font-weight:600; font-size:15px; }
+  .m { color:var(--muted); font-size:13px; }
+  article { padding:28px 40px; max-width:900px; }
+  article h2 { margin-top:0; font-size:22px; }
+  article h3 { margin-top:28px; font-size:17px; border-bottom:1px solid var(--line); padding-bottom:4px; }
+  .tag { display:inline-block; background:#eef2f6; border-radius:999px; padding:1px 10px; margin:2px 4px 2px 0; font-size:12px; }
+  .unverified { color:var(--warn); font-size:13px; }
+  a { color:var(--accent); }
+  .empty { color:var(--muted); padding:40px; }
+  @media (max-width:760px) { main { grid-template-columns:1fr; } aside { border-right:0; } ul { max-height:40vh; } article { padding:20px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>研究室論文資料庫</h1>
+  <p>最後更新：2026-12-07 17:28</p>
+</header>
+<form id="lock">
+  <h2>請輸入研究室密碼</h2>
+  <input id="pw" type="password" autocomplete="current-password" aria-label="密碼" required>
+  <button id="unlock" type="submit">進入</button>
+  <div id="lockmsg" role="alert"></div>
+</form>
+<main id="app" hidden>
+  <aside>
+    <div class="filters">
+      <input id="q" type="search" placeholder="搜尋標題、作者、關鍵字、內文…" aria-label="搜尋">
+      <select id="tag" aria-label="依關鍵字篩選"><option value="">全部關鍵字</option></select>
+      <select id="year" aria-label="依年份篩選"><option value="">全部年份</option></select>
+      <div class="count" id="count"></div>
+    </div>
+    <ul id="list"></ul>
+  </aside>
+  <article id="detail"><div class="empty">從左邊選一篇論文。</div></article>
+</main>
+<script>
+// 論文資料以研究室密碼加密，解密在瀏覽器內完成，密碼不會送出。
+// 內容來自成員提交的摘要，一律以 textContent 輸出，不使用 innerHTML，避免夾帶的程式碼被執行。
+const ENC = "7Ps1XRbXKK/Y9dW/QreuvUfTL2ALZBZFMs8yVxi9r1zn7UY+ILSOfWe4OXw6gz9wwaMOTDv/T+BdrPRxaen7vMSagHPPoNXv6Ds5cUNvf0k=";
+let PAPERS = [];
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const arr = v => Array.isArray(v) ? v : (v ? [v] : []);
+const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : null;
+
+async function decrypt(pw) {
+  const raw = Uint8Array.from(atob(ENC), c => c.charCodeAt(0));
+  const salt = raw.slice(0, 16), iv = raw.slice(16, 32), ct = raw.slice(32, raw.length - 32), mac = raw.slice(raw.length - 32);
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, base, 512));
+  const macKey = await crypto.subtle.importKey('raw', bits.slice(32), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  if (!await crypto.subtle.verify('HMAC', macKey, mac, raw.slice(0, raw.length - 32))) throw new Error('bad password');
+  const encKey = await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-CBC', false, ['decrypt']);
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, encKey, ct));
+}
+
+async function unlock(pw, remember) {
+  $('unlock').disabled = true; $('lockmsg').textContent = '解密中…';
+  try {
+    PAPERS = JSON.parse(await decrypt(pw));
+    if (remember) { try { sessionStorage.setItem('labpw', pw); } catch (e) {} }
+    $('lock').remove(); $('app').hidden = false; start();
+  } catch (e) {
+    try { sessionStorage.removeItem('labpw'); } catch (e) {}
+    $('lockmsg').textContent = window.crypto && crypto.subtle ? '密碼錯誤，請再試一次。' : '這個瀏覽器不支援解密，請用新版 Chrome / Edge / Safari 以 https 開啟。';
+    $('unlock').disabled = false;
+  }
+}
+
+function hay(p) { return [p.title, arr(p.authors).join(' '), arr(p.tags).join(' '), p.venue, p.body, p.submitted_by].join(' ').toLowerCase(); }
+
+function render() {
+  const q = $('q').value.trim().toLowerCase(), t = $('tag').value, y = $('year').value;
+  const hits = PAPERS.filter(p => (!q || q.split(/\s+/).every(w => hay(p).includes(w))) && (!t || arr(p.tags).includes(t)) && (!y || p.year == y));
+  $('count').textContent = `共 ${hits.length} / ${PAPERS.length} 篇`;
+  const list = $('list'); list.replaceChildren();
+  hits.forEach(p => {
+    const b = el('button'); b.dataset.id = p.id;
+    b.append(el('div', p.title, 't'), el('div', [arr(p.authors)[0], p.year, p.venue].filter(Boolean).join(' · '), 'm'));
+    b.onclick = () => { location.hash = encodeURIComponent(p.id); };
+    const li = el('li'); li.append(b); list.append(li);
+  });
+  mark();
+}
+
+function renderBody(md, into) {
+  let ul = null;
+  md.split(/\r?\n/).forEach(line => {
+    const h = line.match(/^#{1,6}\s+(.*)/), li = line.match(/^\s*[-*]\s+(.*)/);
+    if (li) { if (!ul) { ul = el('ul'); ul.style.paddingLeft = '1.4em'; ul.style.listStyle = 'disc'; into.append(ul); } ul.append(el('li', li[1])); return; }
+    ul = null;
+    if (h) into.append(el('h3', h[1]));
+    else if (line.trim()) into.append(el('p', line));
+  });
+}
+
+function show(id) {
+  const p = PAPERS.find(x => x.id === id), d = $('detail'); d.replaceChildren();
+  if (!p) { d.append(el('div', PAPERS.length ? '從左邊選一篇論文。' : '目前還沒有論文。', 'empty')); return; }
+  d.append(el('h2', p.title));
+  d.append(el('div', arr(p.authors).join(', '), 'm'));
+  d.append(el('div', [p.venue, p.year].filter(Boolean).join(', '), 'm'));
+  const links = el('div', null, 'm');
+  if (p.doi) { const a = el('a', 'DOI: ' + p.doi); a.href = 'https://doi.org/' + encodeURI(p.doi); a.target = '_blank'; a.rel = 'noopener'; links.append(a, ' '); }
+  if (p.arxiv) { const a = el('a', 'arXiv: ' + p.arxiv); a.href = 'https://arxiv.org/abs/' + encodeURIComponent(p.arxiv); a.target = '_blank'; a.rel = 'noopener'; links.append(a, ' '); }
+  if (safeUrl(p.url)) { const a = el('a', '論文連結'); a.href = p.url; a.target = '_blank'; a.rel = 'noopener'; links.append(a); }
+  d.append(links);
+  const tg = el('div'); arr(p.tags).forEach(t => tg.append(el('span', t, 'tag'))); d.append(tg);
+  d.append(el('div', `提交：${p.submitted_by || '—'}（${p.submitted_at || '—'}）`, 'm'));
+  if (String(p.verified) !== 'true') d.append(el('div', '⚠ 書目資料尚未核對', 'unverified'));
+  renderBody(p.body || '', d);
+  mark();
+}
+
+function mark() {
+  const id = decodeURIComponent(location.hash.slice(1));
+  document.querySelectorAll('#list button').forEach(b => b.setAttribute('aria-current', b.dataset.id === id));
+}
+
+function start() {
+  const tags = [...new Set(PAPERS.flatMap(p => arr(p.tags)))].sort();
+  const years = [...new Set(PAPERS.map(p => p.year).filter(Boolean))].sort().reverse();
+  tags.forEach(t => $('tag').append(new Option(t, t)));
+  years.forEach(y => $('year').append(new Option(y, y)));
+  ['q', 'tag', 'year'].forEach(i => $(i).addEventListener('input', render));
+  window.addEventListener('hashchange', () => show(decodeURIComponent(location.hash.slice(1))));
+  render();
+  show(decodeURIComponent(location.hash.slice(1)));
+}
+
+$('lock').addEventListener('submit', e => { e.preventDefault(); unlock($('pw').value, true); });
+let saved = null;
+try { saved = sessionStorage.getItem('labpw'); } catch (e) {}
+if (saved) unlock(saved, true);
+</script>
+</body>
+</html>
